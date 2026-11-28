@@ -5,12 +5,49 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cadence — Subscription Management System</title>
   <link rel="stylesheet" href="styles.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script defer src="js/data.js"></script>
+  <script defer src="js/supabase.js"></script>
   <script defer src="js/charts.js"></script>
   <script defer src="js/views.js"></script>
   <script defer src="js/app.js"></script>
 </head>
 <body>
+  <!-- Auth Screen -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name" style="font-size:20px;">Cadence</div>
+          <div class="brand-tag">Recurring Spend</div>
+        </div>
+      </div>
+      <h2 id="auth-title" class="auth-title">Sign in to your account</h2>
+      <form id="auth-form" class="auth-form">
+        <div class="form-field">
+          <label for="auth-email">Email</label>
+          <input id="auth-email" type="email" required placeholder="you@example.com" autocomplete="email" />
+        </div>
+        <div class="form-field">
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" required minlength="6" placeholder="••••••••" autocomplete="current-password" />
+        </div>
+        <div id="auth-error" class="auth-error" hidden></div>
+        <button id="auth-submit-btn" class="btn btn-primary" type="submit" style="width:100%;justify-content:center;">Sign In</button>
+      </form>
+      <p class="auth-toggle">
+        <span id="auth-toggle-text">Don't have an account?</span>
+        <button id="auth-toggle-btn" class="auth-link" type="button">Sign Up</button>
+      </p>
+    </div>
+  </div>
+
   <div class="app-shell">
     <!-- Mobile Backdrop -->
     <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
@@ -81,6 +118,16 @@
           <button id="reset-demo-btn" class="btn btn-ghost btn-sm" type="button" title="Reset to sample data">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
             <span>Reset</span>
+          </button>
+        </div>
+        <div class="sidebar-user">
+          <div class="user-info">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span id="user-email" class="user-email"></span>
+          </div>
+          <button id="sign-out-btn" class="btn btn-ghost btn-sm" type="button" title="Sign out">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Sign Out</span>
           </button>
         </div>
       </div>
@@ -207,8 +254,8 @@
             <input id="sub-next-date" type="date" required />
           </div>
           <div class="form-field">
-            <label for="sub-payment">Payment Method *</label>
-            <select id="sub-payment" required></select>
+            <label for="sub-payment">Payment Method</label>
+            <select id="sub-payment"></select>
           </div>
           <div class="form-field">
             <label for="sub-seats">Seats (Used / Total)</label>

@@ -3,6 +3,7 @@
 
   const Data = global.Cadence.Data;
   const Views = global.Cadence.Views;
+  const SB = global.Cadence.Supabase;
 
   const VIEW_META = {
     overview: {
@@ -27,7 +28,14 @@
     },
   };
 
-  let state = loadState();
+  let state = {
+    displayCurrency: "USD",
+    theme: "light",
+    monthlyBudgetTotal: 1500,
+    categoryBudgets: {},
+    paymentMethods: [],
+    subscriptions: [],
+  };
   const now = new Date();
   const uiState = {
     activeView: "overview",
@@ -43,29 +51,99 @@
   };
 
   let confirmCallback = null;
+  let authMode = "signin";
 
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(Data.STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.subscriptions) && Array.isArray(parsed.paymentMethods)) {
-          return parsed;
-        }
-      }
-    } catch (_) {
-      // Fallback to default state if storage is unavailable or corrupted
-    }
-    return Data.createDefaultData();
+  /* ── Auth UI ─────────────────────────────────────────── */
+
+  function showAuthScreen() {
+    document.getElementById("auth-screen").classList.add("visible");
+    document.querySelector(".app-shell").style.display = "none";
   }
 
-  function saveState() {
+  function hideAuthScreen() {
+    document.getElementById("auth-screen").classList.remove("visible");
+    document.querySelector(".app-shell").style.display = "";
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    var title = document.getElementById("auth-title");
+    var submitBtn = document.getElementById("auth-submit-btn");
+    var toggleText = document.getElementById("auth-toggle-text");
+    var toggleBtn = document.getElementById("auth-toggle-btn");
+    if (mode === "signup") {
+      title.textContent = "Create your account";
+      submitBtn.textContent = "Sign Up";
+      toggleText.textContent = "Already have an account?";
+      toggleBtn.textContent = "Sign In";
+    } else {
+      title.textContent = "Sign in to your account";
+      submitBtn.textContent = "Sign In";
+      toggleText.textContent = "Don't have an account?";
+      toggleBtn.textContent = "Sign Up";
+    }
+    document.getElementById("auth-error").hidden = true;
+  }
+
+  function showAuthError(msg) {
+    var el = document.getElementById("auth-error");
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function updateUserDisplay(email) {
+    var el = document.getElementById("user-email");
+    if (el) el.textContent = email || "";
+  }
+
+  /* ── Data Loading ────────────────────────────────────── */
+
+  async function loadFromSupabase() {
+    var settings = await SB.loadSettings();
+    if (!settings) {
+      await SB.upsertSettings({
+        displayCurrency: "USD",
+        theme: "light",
+        monthlyBudgetTotal: 1500,
+        categoryBudgets: {
+          "Cloud & Infra": 450,
+          "AI & Productivity": 300,
+          "Design & Media": 250,
+          "DevTools & Security": 250,
+          "Finance & Ops": 180,
+          "Entertainment": 100,
+        },
+      });
+      settings = await SB.loadSettings();
+    }
+
+    var results = await Promise.all([
+      SB.loadSubscriptions(),
+      SB.loadPaymentMethods(),
+    ]);
+
+    state.displayCurrency = settings.displayCurrency || "USD";
+    state.theme = settings.theme || "light";
+    state.monthlyBudgetTotal = settings.monthlyBudgetTotal || 1500;
+    state.categoryBudgets = settings.categoryBudgets || {};
+    state.paymentMethods = results[1];
+    state.subscriptions = results[0];
+  }
+
+  async function saveSettings() {
     try {
-      localStorage.setItem(Data.STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {
-      // Ignore storage quota errors
+      await SB.upsertSettings({
+        displayCurrency: state.displayCurrency,
+        theme: state.theme,
+        monthlyBudgetTotal: state.monthlyBudgetTotal,
+        categoryBudgets: state.categoryBudgets,
+      });
+    } catch (err) {
+      showToast("Error saving settings: " + err.message);
     }
   }
+
+  /* ── UI Helpers (unchanged) ──────────────────────────── */
 
   function showToast(msg) {
     const container = document.getElementById("toast-container");
@@ -149,6 +227,8 @@
     else if (uiState.activeView === "billing") Views.renderBilling(container, state);
     else if (uiState.activeView === "insights") Views.renderInsights(container, state);
   }
+
+  /* ── Drawer ──────────────────────────────────────────── */
 
   function openDrawer(subId) {
     const sub = state.subscriptions.find((s) => s.id === subId);
@@ -252,41 +332,53 @@
       closeDrawer();
       openSubModal(sub.id);
     };
-    document.getElementById("drawer-renew-btn").onclick = () => {
-      sub.nextDate = Data.advanceRenewalDate(sub.nextDate, sub.cycle);
-      if (sub.status === "trial") sub.status = "active";
-      saveState();
-      renderCurrentView();
-      openDrawer(sub.id);
-      showToast(`Advanced ${sub.name} to ${Data.formatDate(sub.nextDate)}`);
+    document.getElementById("drawer-renew-btn").onclick = async () => {
+      try {
+        sub.nextDate = Data.advanceRenewalDate(sub.nextDate, sub.cycle);
+        if (sub.status === "trial") sub.status = "active";
+        await SB.updateSubscription(sub.id, sub);
+        renderCurrentView();
+        openDrawer(sub.id);
+        showToast(`Advanced ${sub.name} to ${Data.formatDate(sub.nextDate)}`);
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
     };
     const pauseBtn = document.getElementById("drawer-pause-btn");
     if (pauseBtn) {
-      pauseBtn.onclick = () => {
-        togglePauseSubscription(sub.id);
+      pauseBtn.onclick = async () => {
+        await togglePauseSubscription(sub.id);
         openDrawer(sub.id);
       };
     }
     const cancelBtn = document.getElementById("drawer-cancel-btn");
     if (cancelBtn) {
       cancelBtn.onclick = () => {
-        openConfirm(`Cancel ${sub.name} (${sub.plan})? Auto-renew will be turned off.`, () => {
-          sub.status = "cancelled";
-          sub.autoRenew = false;
-          saveState();
-          renderCurrentView();
-          openDrawer(sub.id);
-          showToast(`${sub.name} marked as cancelled`);
+        openConfirm(`Cancel ${sub.name} (${sub.plan})? Auto-renew will be turned off.`, async () => {
+          try {
+            sub.status = "cancelled";
+            sub.autoRenew = false;
+            await SB.updateSubscription(sub.id, sub);
+            renderCurrentView();
+            openDrawer(sub.id);
+            showToast(`${sub.name} marked as cancelled`);
+          } catch (err) {
+            showToast("Error: " + err.message);
+          }
         });
       };
     }
     document.getElementById("drawer-delete-btn").onclick = () => {
-      openConfirm(`Permanently delete ${sub.name}? This cannot be undone.`, () => {
-        state.subscriptions = state.subscriptions.filter((s) => s.id !== sub.id);
-        saveState();
-        closeDrawer();
-        renderCurrentView();
-        showToast(`Deleted ${sub.name}`);
+      openConfirm(`Permanently delete ${sub.name}? This cannot be undone.`, async () => {
+        try {
+          await SB.deleteSubscription(sub.id);
+          state.subscriptions = state.subscriptions.filter((s) => s.id !== sub.id);
+          closeDrawer();
+          renderCurrentView();
+          showToast(`Deleted ${sub.name}`);
+        } catch (err) {
+          showToast("Error: " + err.message);
+        }
       });
     };
 
@@ -302,19 +394,26 @@
     overlay.setAttribute("aria-hidden", "true");
   }
 
-  function togglePauseSubscription(subId) {
+  async function togglePauseSubscription(subId) {
     const sub = state.subscriptions.find((s) => s.id === subId);
     if (!sub) return;
-    if (sub.status === "paused") {
-      sub.status = "active";
-      showToast(`Resumed ${sub.name}`);
-    } else if (sub.status === "active" || sub.status === "trial") {
-      sub.status = "paused";
-      showToast(`Paused ${sub.name}`);
+    try {
+      if (sub.status === "paused") {
+        sub.status = "active";
+        await SB.updateSubscription(sub.id, sub);
+        showToast(`Resumed ${sub.name}`);
+      } else if (sub.status === "active" || sub.status === "trial") {
+        sub.status = "paused";
+        await SB.updateSubscription(sub.id, sub);
+        showToast(`Paused ${sub.name}`);
+      }
+      renderCurrentView();
+    } catch (err) {
+      showToast("Error: " + err.message);
     }
-    saveState();
-    renderCurrentView();
   }
+
+  /* ── Modals (unchanged) ──────────────────────────────── */
 
   function populateSubModalSelects() {
     const catSelect = document.getElementById("sub-category");
@@ -323,9 +422,11 @@
     ).join("");
 
     const pmSelect = document.getElementById("sub-payment");
-    pmSelect.innerHTML = state.paymentMethods
-      .map((p) => `<option value="${p.id}">${Data.escapeHtml(p.label)} (•••• ${Data.escapeHtml(p.last4)})</option>`)
-      .join("");
+    pmSelect.innerHTML =
+      `<option value="">Unassigned</option>` +
+      state.paymentMethods
+        .map((p) => `<option value="${p.id}">${Data.escapeHtml(p.label)} (•••• ${Data.escapeHtml(p.last4)})</option>`)
+        .join("");
   }
 
   function openSubModal(subId) {
@@ -404,6 +505,8 @@
     overlay.setAttribute("aria-hidden", "true");
   }
 
+  /* ── Export CSV (unchanged) ──────────────────────────── */
+
   function exportCSV() {
     const headers = ["Name", "Plan", "Category", "Status", "Amount", "Currency", "Cycle", "Monthly_USD", "Next_Renewal", "Seats_Used", "Seats_Total", "Auto_Renew"];
     const rows = state.subscriptions.map((s) => [
@@ -437,6 +540,8 @@
     showToast("Exported subscriptions CSV");
   }
 
+  /* ── Mobile Sidebar (unchanged) ──────────────────────── */
+
   function openMobileSidebar() {
     document.getElementById("sidebar").classList.add("open");
     document.getElementById("sidebar-backdrop").classList.add("open");
@@ -447,8 +552,53 @@
     document.getElementById("sidebar-backdrop").classList.remove("open");
   }
 
+  /* ── Event Binding ───────────────────────────────────── */
+
   function bindEvents() {
-    // Sidebar navigation
+    // ── Auth form ──
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      var email = document.getElementById("auth-email").value.trim();
+      var password = document.getElementById("auth-password").value;
+      var btn = document.getElementById("auth-submit-btn");
+      var originalText = btn.textContent;
+
+      try {
+        btn.disabled = true;
+        btn.textContent = authMode === "signup" ? "Creating account…" : "Signing in…";
+        document.getElementById("auth-error").hidden = true;
+
+        if (authMode === "signup") {
+          var signUpData = await SB.signUp(email, password);
+          if (!signUpData.session) {
+            showAuthError("Check your email to confirm your account, then sign in.");
+            setAuthMode("signin");
+          }
+        } else {
+          await SB.signIn(email, password);
+        }
+      } catch (err) {
+        showAuthError(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    });
+
+    document.getElementById("auth-toggle-btn").addEventListener("click", () => {
+      setAuthMode(authMode === "signin" ? "signup" : "signin");
+    });
+
+    // ── Sign out ──
+    document.getElementById("sign-out-btn").addEventListener("click", async () => {
+      try {
+        await SB.signOut();
+      } catch (err) {
+        showToast("Error signing out: " + err.message);
+      }
+    });
+
+    // ── Sidebar navigation ──
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => navigate(btn.dataset.view));
     });
@@ -457,7 +607,7 @@
     document.getElementById("sidebar-close-btn").addEventListener("click", closeMobileSidebar);
     document.getElementById("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
 
-    // Topbar controls
+    // ── Topbar controls ──
     const searchInput = document.getElementById("global-search");
     searchInput.addEventListener("input", (e) => {
       uiState.search = e.target.value;
@@ -470,35 +620,90 @@
 
     const currSelect = document.getElementById("currency-select");
     currSelect.value = state.displayCurrency || "USD";
-    currSelect.addEventListener("change", (e) => {
+    currSelect.addEventListener("change", async (e) => {
       state.displayCurrency = e.target.value;
-      saveState();
       renderCurrentView();
       if (uiState.drawerSubId) openDrawer(uiState.drawerSubId);
       showToast(`Display currency switched to ${state.displayCurrency}`);
+      await saveSettings();
     });
 
-    document.getElementById("theme-toggle-btn").addEventListener("click", () => {
+    document.getElementById("theme-toggle-btn").addEventListener("click", async () => {
       state.theme = state.theme === "dark" ? "light" : "dark";
       applyTheme(state.theme);
-      saveState();
+      await saveSettings();
     });
 
     document.getElementById("add-sub-btn").addEventListener("click", () => openSubModal(null));
     document.getElementById("export-csv-btn").addEventListener("click", exportCSV);
+
     document.getElementById("reset-demo-btn").addEventListener("click", () => {
-      openConfirm("Reset all subscriptions, cards, and budgets back to demo data?", () => {
-        const preservedTheme = state.theme;
-        state = Data.createDefaultData();
-        state.theme = preservedTheme;
-        saveState();
-        document.getElementById("currency-select").value = state.displayCurrency;
-        renderCurrentView();
-        showToast("Demo data restored");
+      openConfirm("Reset all subscriptions, cards, and budgets back to demo data?", async () => {
+        try {
+          showToast("Resetting data…");
+
+          // Delete existing data
+          await SB.deleteAllSubscriptions();
+          await SB.deleteAllPaymentMethods();
+
+          // Insert default payment methods and get new UUIDs
+          var defaults = Data.createDefaultData();
+          var insertedPms = await SB.insertBulkPaymentMethods(defaults.paymentMethods);
+
+          // Build old-to-new PM ID mapping
+          var pmIdMap = {};
+          defaults.paymentMethods.forEach(function (oldPm, i) {
+            if (insertedPms[i]) pmIdMap[oldPm.id] = insertedPms[i].id;
+          });
+
+          // Map subscription payment IDs and insert
+          var subsToInsert = defaults.subscriptions.map(function (sub) {
+            return {
+              name: sub.name,
+              plan: sub.plan,
+              category: sub.category,
+              amount: sub.amount,
+              currency: sub.currency,
+              cycle: sub.cycle,
+              nextDate: sub.nextDate,
+              status: sub.status,
+              paymentId: pmIdMap[sub.paymentId] || "",
+              autoRenew: sub.autoRenew,
+              seatsUsed: sub.seatsUsed,
+              seatsTotal: sub.seatsTotal,
+              color: sub.color,
+              notes: sub.notes,
+            };
+          });
+          var insertedSubs = await SB.insertBulkSubscriptions(subsToInsert);
+
+          // Reset settings (preserve theme)
+          var preservedTheme = state.theme;
+          await SB.upsertSettings({
+            displayCurrency: defaults.displayCurrency,
+            theme: preservedTheme,
+            monthlyBudgetTotal: defaults.monthlyBudgetTotal,
+            categoryBudgets: defaults.categoryBudgets,
+          });
+
+          // Update local state
+          state.displayCurrency = defaults.displayCurrency;
+          state.theme = preservedTheme;
+          state.monthlyBudgetTotal = defaults.monthlyBudgetTotal;
+          state.categoryBudgets = defaults.categoryBudgets;
+          state.paymentMethods = insertedPms;
+          state.subscriptions = insertedSubs;
+
+          document.getElementById("currency-select").value = state.displayCurrency;
+          renderCurrentView();
+          showToast("Demo data restored");
+        } catch (err) {
+          showToast("Error resetting: " + err.message);
+        }
       });
     });
 
-    // Delegated clicks inside #view-container
+    // ── Delegated clicks inside #view-container ──
     const viewContainer = document.getElementById("view-container");
     viewContainer.addEventListener("click", (e) => {
       const actionBtn = e.target.closest("[data-action]");
@@ -517,14 +722,18 @@
           showToast("Keep at least one payment method");
           return;
         }
-        openConfirm("Remove this payment method? Linked subscriptions will become unassigned.", () => {
-          state.paymentMethods = state.paymentMethods.filter((p) => p.id !== cardId);
-          state.subscriptions.forEach((s) => {
-            if (s.paymentId === cardId) s.paymentId = "";
-          });
-          saveState();
-          renderCurrentView();
-          showToast("Payment method removed");
+        openConfirm("Remove this payment method? Linked subscriptions will become unassigned.", async () => {
+          try {
+            await SB.deletePaymentMethod(cardId);
+            state.paymentMethods = state.paymentMethods.filter((p) => p.id !== cardId);
+            state.subscriptions.forEach((s) => {
+              if (s.paymentId === cardId) s.paymentId = "";
+            });
+            renderCurrentView();
+            showToast("Payment method removed");
+          } catch (err) {
+            showToast("Error: " + err.message);
+          }
         });
         return;
       }
@@ -613,33 +822,32 @@
         const val = Math.max(0, Number(e.target.value) || 0);
         state.categoryBudgets = state.categoryBudgets || {};
         state.categoryBudgets[cat] = val;
-        saveState();
         renderCurrentView();
         showToast(`Updated ${cat} budget cap`);
+        saveSettings();
       }
     });
 
-    // Drawer close
+    // ── Drawer close ──
     document.getElementById("drawer-close-btn").addEventListener("click", closeDrawer);
     document.getElementById("drawer-overlay").addEventListener("click", (e) => {
       if (e.target.id === "drawer-overlay") closeDrawer();
     });
 
-    // Subscription Modal
+    // ── Subscription Modal ──
     document.getElementById("sub-modal-close").addEventListener("click", closeSubModal);
     document.getElementById("sub-modal-cancel").addEventListener("click", closeSubModal);
     document.getElementById("sub-modal-overlay").addEventListener("click", (e) => {
       if (e.target.id === "sub-modal-overlay") closeSubModal();
     });
 
-    document.getElementById("sub-form").addEventListener("submit", (e) => {
+    document.getElementById("sub-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const id = document.getElementById("sub-id").value;
       const used = Math.max(0, Number(document.getElementById("sub-seats-used").value) || 1);
       const total = Math.max(used, Number(document.getElementById("sub-seats-total").value) || 1);
 
       const payload = {
-        id: id || "sub-" + Date.now(),
         name: document.getElementById("sub-name").value.trim(),
         plan: document.getElementById("sub-plan").value.trim(),
         category: document.getElementById("sub-category").value,
@@ -648,7 +856,7 @@
         amount: Math.max(0, Number(document.getElementById("sub-amount").value) || 0),
         cycle: document.getElementById("sub-cycle").value,
         nextDate: document.getElementById("sub-next-date").value,
-        paymentId: document.getElementById("sub-payment").value,
+        paymentId: document.getElementById("sub-payment").value || "",
         seatsUsed: used,
         seatsTotal: total,
         color: document.getElementById("sub-color").value,
@@ -656,43 +864,50 @@
         notes: document.getElementById("sub-notes").value.trim(),
       };
 
-      if (id) {
-        const idx = state.subscriptions.findIndex((s) => s.id === id);
-        if (idx >= 0) state.subscriptions[idx] = payload;
-        showToast(`Updated ${payload.name}`);
-      } else {
-        state.subscriptions.unshift(payload);
-        showToast(`Added ${payload.name}`);
+      try {
+        if (id) {
+          var updated = await SB.updateSubscription(id, payload);
+          var idx = state.subscriptions.findIndex((s) => s.id === id);
+          if (idx >= 0) state.subscriptions[idx] = updated;
+          showToast(`Updated ${payload.name}`);
+        } else {
+          var inserted = await SB.insertSubscription(payload);
+          state.subscriptions.unshift(inserted);
+          showToast(`Added ${inserted.name}`);
+        }
+        closeSubModal();
+        renderCurrentView();
+      } catch (err) {
+        showToast("Error: " + err.message);
       }
-
-      saveState();
-      closeSubModal();
-      renderCurrentView();
     });
 
-    // Card Modal
+    // ── Card Modal ──
     document.getElementById("card-modal-close").addEventListener("click", closeCardModal);
     document.getElementById("card-modal-cancel").addEventListener("click", closeCardModal);
     document.getElementById("card-modal-overlay").addEventListener("click", (e) => {
       if (e.target.id === "card-modal-overlay") closeCardModal();
     });
-    document.getElementById("card-form").addEventListener("submit", (e) => {
+    document.getElementById("card-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const card = {
-        id: "pm-" + Date.now(),
+      var card = {
         label: document.getElementById("card-label").value.trim(),
         brand: document.getElementById("card-brand").value,
         last4: document.getElementById("card-last4").value.trim(),
         expiry: document.getElementById("card-expiry").value.trim(),
       };
-      state.paymentMethods.push(card);
-      saveState();
-      closeCardModal();
-      renderCurrentView();
-      showToast(`Added card •••• ${card.last4}`);
+      try {
+        var insertedCard = await SB.insertPaymentMethod(card);
+        state.paymentMethods.push(insertedCard);
+        closeCardModal();
+        renderCurrentView();
+        showToast(`Added card •••• ${card.last4}`);
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
     });
 
-    // Confirm Modal
+    // ── Confirm Modal ──
     document.getElementById("confirm-close").addEventListener("click", closeConfirm);
     document.getElementById("confirm-cancel").addEventListener("click", closeConfirm);
     document.getElementById("confirm-modal-overlay").addEventListener("click", (e) => {
@@ -704,7 +919,7 @@
       if (typeof cb === "function") cb();
     });
 
-    // Global keyboard shortcuts
+    // ── Global keyboard shortcuts ──
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeDrawer();
@@ -726,11 +941,46 @@
     });
   }
 
-  function init() {
-    applyTheme(state.theme || "light");
+  /* ── Initialization ──────────────────────────────────── */
+
+  async function init() {
+    applyTheme("light");
     bindEvents();
-    renderCurrentView();
+
+    // Hide app while checking auth
+    document.querySelector(".app-shell").style.display = "none";
+
+    SB.onAuthStateChange(async (event, session) => {
+      if (event === "INITIAL_SESSION" || event === "SIGNED_IN") {
+        if (session) {
+          try {
+            await loadFromSupabase();
+            applyTheme(state.theme);
+            document.getElementById("currency-select").value = state.displayCurrency;
+            updateUserDisplay(session.user.email);
+            hideAuthScreen();
+            renderCurrentView();
+          } catch (err) {
+            console.error("Failed to load data:", err);
+            showAuthScreen();
+          }
+        } else {
+          showAuthScreen();
+        }
+      } else if (event === "SIGNED_OUT") {
+        state = {
+          displayCurrency: "USD",
+          theme: "light",
+          monthlyBudgetTotal: 1500,
+          categoryBudgets: {},
+          paymentMethods: [],
+          subscriptions: [],
+        };
+        applyTheme("light");
+        showAuthScreen();
+      }
+    });
   }
 
-  document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("DOMContentLoaded", () => init().catch(console.error));
 })(window);
