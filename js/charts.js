@@ -5,17 +5,13 @@
 
   function buildMonthlySeries(subscriptions, currency) {
     const active = subscriptions.filter((s) => s.status === "active" || s.status === "trial");
-    const currentMRR = active.reduce((sum, s) => sum + Data.toMonthlyAmount(s, currency), 0);
-
-    // Deterministic historical multipliers around current MRR so the 6-month chart feels realistic and responds to edits
-    const offsets = [-5, -4, -3, -2, -1, 0];
-    const factors = [0.84, 0.88, 0.91, 0.96, 0.94, 1.0];
     const now = new Date();
-
-    return offsets.map((offset, idx) => {
+    return Array.from({ length: 6 }, (_, offset) => {
       const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
       const label = d.toLocaleDateString("en-US", { month: "short" });
-      const value = Math.max(0, currentMRR * factors[idx]);
+      const value = active.reduce((sum, sub) => sum +
+        Data.renewalDaysInMonth(sub, d.getFullYear(), d.getMonth()).length *
+        Data.convertCurrency(sub.amount, sub.currency, currency), 0);
       return {
         label,
         value,
@@ -73,7 +69,7 @@
     container.innerHTML = `
       <div class="chart-wrap">
         <div class="chart-tooltip" id="trend-tooltip"></div>
-        <svg viewBox="0 0 ${width} ${height}" width="100%" height="auto" role="img" aria-label="6-month recurring spend trend">
+        <svg viewBox="0 0 ${width} ${height}" width="100%" height="auto" role="img" aria-label="Estimated scheduled subscription charges over the next six months">
           ${gridLines}
           ${bars}
         </svg>

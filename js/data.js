@@ -442,6 +442,27 @@
     return insights;
   }
 
+  // Estimate renewal dates from the recorded next date, without inventing history.
+  function renewalDaysInMonth(sub, year, month) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(sub.nextDate || "")) return [];
+    const [y, m, day] = sub.nextDate.split("-").map(Number);
+    const start = Date.UTC(year, month, 1), end = Date.UTC(year, month + 1, 1);
+    const base = Date.UTC(y, m - 1, day), parsed = new Date(base);
+    if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== day) return [];
+    if (sub.autoRenew === false) return base >= start && base < end ? [day] : [];
+    if (sub.cycle === "weekly") {
+      const week = 7 * 86400000;
+      let date = base + Math.max(0, Math.ceil((start - base) / week)) * week;
+      const days = [];
+      while (date < end) { days.push(new Date(date).getUTCDate()); date += week; }
+      return days;
+    }
+    const interval = { monthly: 1, quarterly: 3, annual: 12 }[sub.cycle];
+    if (!interval) return base >= start && base < end ? [day] : [];
+    const diff = (year - y) * 12 + month - (m - 1);
+    return diff >= 0 && diff % interval === 0 ? [Math.min(day, new Date(Date.UTC(year, month + 1, 0)).getUTCDate())] : [];
+  }
+
   function escapeHtml(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
@@ -470,6 +491,7 @@
     getCategoryColor,
     generateBillingHistory,
     computeInsights,
+    renewalDaysInMonth,
     escapeHtml,
   };
 })(window);

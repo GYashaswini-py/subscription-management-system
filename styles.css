@@ -1040,6 +1040,19 @@ table.sub-table {
   text-overflow: ellipsis;
 }
 
+.calendar-note { color: var(--text-secondary); font-size: 13px; line-height: 1.5; margin: 0 0 16px; }
+.calendar-upcoming { margin-top: 20px; }
+.calendar-sub-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; text-align: left; font: inherit; color: var(--text-primary); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 10px; padding: 13px 16px; cursor: pointer; }
+.calendar-sub-row:hover { background: var(--bg-hover); border-color: var(--accent); }
+.calendar-sub-row:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.calendar-sub-row span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.calendar-sub-row small { color: var(--text-secondary); font-size: 12px; }
+@media (max-width: 640px) {
+  .calendar-nav { flex-wrap: wrap; }
+  .calendar-grid { overflow-x: auto; grid-template-columns: repeat(7, minmax(85px, 1fr)); }
+  .calendar-sub-row { padding: 12px; }
+}
+
 /* Billing & Budgets */
 .billing-grid {
   display: grid;

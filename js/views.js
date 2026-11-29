@@ -101,8 +101,8 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">6-Month Spend Trajectory</h2>
-              <p class="card-subtitle">Normalized monthly recurring spend (${curr})</p>
+              <h2 class="card-title">Upcoming Renewal Forecast</h2>
+              <p class="card-subtitle">Estimated scheduled charges over the next 6 months (${curr})</p>
             </div>
           </div>
           <div id="overview-trend-chart"></div>
@@ -407,26 +407,20 @@
     const prevMonthDays = new Date(year, month, 0).getDate();
 
     const monthName = firstDay.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
     const activeSubs = state.subscriptions.filter((s) => s.status === "active" || s.status === "trial");
 
-    // Map renewals falling on this year/month (including projected monthly recurrences if same day of month)
+    // Show actual and projected renewals for each supported billing cycle.
     const eventsByDay = {};
     let monthTotal = 0;
 
     activeSubs.forEach((s) => {
-      if (!s.nextDate) return;
-      const [sy, sm, sd] = s.nextDate.split("-").map(Number);
-      const exactMatch = sy === year && sm - 1 === month;
-      const monthlyProjection = s.cycle === "monthly" && new Date(year, month, 1) >= new Date(sy, sm - 1, 1);
-
-      if (exactMatch || monthlyProjection) {
-        const day = Math.min(sd, daysInMonth);
-        eventsByDay[day] = eventsByDay[day] || [];
-        eventsByDay[day].push(s);
+      Data.renewalDaysInMonth(s, year, month).forEach((day) => {
+        (eventsByDay[day] ||= []).push(s);
         monthTotal += Data.convertCurrency(s.amount, s.currency, curr);
-      }
+      });
     });
 
     const totalCells = Math.ceil((startWeekday + daysInMonth) / 7) * 7;
@@ -488,10 +482,19 @@
         </div>
       </div>
 
+      <p class="calendar-note">Active and trial subscriptions appear on their renewal dates. Future dates are estimates.</p>
       <div class="calendar-grid">
         ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("")}
         ${cells.join("")}
       </div>
+      <section class="calendar-upcoming card">
+        <div class="card-header"><div><h2 class="card-title">Active subscriptions</h2><p class="card-subtitle">Your next recorded renewal dates</p></div></div>
+        ${activeSubs.length ? `<div class="renewal-list">${activeSubs.slice().sort((a, b) => (a.nextDate || "9999").localeCompare(b.nextDate || "9999")).map(sub => `
+          <button type="button" class="calendar-sub-row" data-open-sub="${Data.escapeHtml(sub.id)}">
+            <span><strong>${Data.escapeHtml(sub.name)}</strong><small>${Data.escapeHtml(Data.cycleLabel(sub.cycle))} · ${sub.nextDate ? Data.escapeHtml(Data.formatDate(sub.nextDate)) : "No date set"}</small></span>
+            <strong>${Data.formatMoney(Data.convertCurrency(sub.amount, sub.currency, curr), curr)}</strong>
+          </button>`).join("")}</div>` : `<div class="empty-state"><p>No active subscriptions yet. Add a subscription to see its renewals.</p></div>`}
+      </section>
     `;
   }
 
