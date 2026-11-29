@@ -23,7 +23,8 @@
   function renderSpendTrendChart(container, subscriptions, currency) {
     if (!container) return;
     const series = buildMonthlySeries(subscriptions, currency);
-    const maxVal = Math.max(100, ...series.map((s) => s.value)) * 1.15;
+    const highestValue = Math.max(...series.map((s) => s.value));
+    const maxVal = highestValue > 0 ? highestValue * 1.25 : 1;
 
     const width = 560;
     const height = 220;
@@ -50,15 +51,18 @@
     const bars = series
       .map((pt, i) => {
         const x = padL + i * slotW + (slotW - barW) / 2;
-        const barH = Math.max(2, (pt.value / maxVal) * plotH);
+        const barH = pt.value > 0 ? Math.max(2, (pt.value / maxVal) * plotH) : 0;
         const y = padT + plotH - barH;
         const fill = pt.isCurrent ? "var(--accent)" : "var(--accent-soft)";
         const stroke = pt.isCurrent ? "var(--accent)" : "var(--accent)";
         return `
           <g class="trend-bar-group" data-label="${pt.label}" data-value="${Data.formatMoney(pt.value, currency)}">
+            <title>${pt.label}: ${Data.formatMoney(pt.value, currency)}</title>
             <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="6"
               fill="${fill}" stroke="${stroke}" stroke-opacity="${pt.isCurrent ? "1" : "0.45"}" stroke-width="1.2"
-              style="cursor:pointer;transition:opacity 0.15s;" />
+              style="transition:opacity 0.15s;" />
+            <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(padT + 10, y - 7).toFixed(1)}" text-anchor="middle"
+              fill="var(--text-secondary)" font-weight="600" font-size="10">${Data.formatMoney(pt.value, currency).replace(/\.00$/, "")}</text>
             <text x="${(x + barW / 2).toFixed(1)}" y="${height - 10}" text-anchor="middle"
               fill="${pt.isCurrent ? "var(--text-primary)" : "var(--text-muted)"}" font-weight="${pt.isCurrent ? "700" : "500"}" font-size="11.5">${pt.label}</text>
           </g>
